@@ -1115,6 +1115,8 @@ function stepMove(d) {
 
 /* ---- pause / G-code at a layer (OrcaSlicer's layer slider menu) */
 
+const LG_COLLAPSE = 8;     // more entries than this: summary + "Show all"
+let lgOpen = false;
 function renderLayerGcodes() {
   const bp = plates[cur];
   const mixed = bp && partFilaments(cur).size > 1;
@@ -1122,8 +1124,22 @@ function renderLayerGcodes() {
   $("lg-filament").title = mixed ? "This plate already prints with several filaments; OrcaSlicer only changes filament at a layer when the rest of the plate uses one."
     : "Print with another filament from this layer on (a manual swap on one nozzle)";
   const list = [...(bp?.gcodes || [])].sort((a, b) => a.z - b.z);
-  $("lg-list").innerHTML = list.map((g) => `<span class="lg-chip" data-z="${g.z}"><button type="button" class="lg-go" title="Go to this layer">${g.type === "pause" ? "⏸ Pause" : g.type === "filament" ? `<span class="fil-swatch" style="background:${slotColour(g.extruder)}"></span>Filament ${g.extruder}${mixed ? " (not applied: the plate mixes filaments)" : ""}` : "G-code"} · ${(+g.z).toFixed(2)} mm${g.note ? ` · ${esc(g.note)}` : ""}</button><button type="button" class="lg-del" aria-label="Remove">✕</button></span>`).join("");
-  $("lg-list").hidden = !list.length || viewMode !== "preview";
+  const label = (g) => `${g.type === "pause" ? "⏸ Pause" : g.type === "filament" ? `<span class="fil-swatch" style="background:${slotColour(g.extruder)}"></span>Filament ${g.extruder}${mixed ? " (not applied: the plate mixes filaments)" : ""}` : "G-code"} · ${(+g.z).toFixed(2)} mm${g.note ? ` · ${esc(g.note)}` : ""}`;
+  const chips = list.map((g) => `<span class="lg-chip" data-z="${g.z}"><button type="button" class="lg-go" title="Go to this layer">${label(g)}</button><button type="button" class="lg-del" aria-label="Remove">✕</button></span>`).join("");
+  const el = $("lg-list");
+  // Calibration tests add one entry per mm or per layer (41 for max flow, ~300 for input shaping): as chips they took
+  // the 3D view's height. A long list is a summary (with the entry in effect at this layer) that opens a scrolling box.
+  const long = list.length > LG_COLLAPSE;
+  el.classList.toggle("long", long);
+  if (!long) el.innerHTML = chips;
+  else {
+    const z = layerZ();
+    const now = z == null ? null : list.filter((g) => g.z <= z + 1e-3).pop();
+    el.innerHTML = `<div class="lg-sum"><button type="button" class="btn small-btn lg-toggle" aria-expanded="${lgOpen}">${list.length} layer changes ${lgOpen ? "▾ Hide" : "▸ Show all"}</button>`
+      + `<span class="small lg-now">${now ? `At this layer: ${label(now)}` : z == null ? "" : "None yet at this layer"}</span></div>`
+      + (lgOpen ? `<div class="lg-scroll">${chips}</div>` : "");
+  }
+  el.hidden = !list.length || viewMode !== "preview";
 }
 
 function layerZ() {
@@ -4607,6 +4623,7 @@ $("vol-filament").addEventListener("change", (e) => {
   refresh();
 });
 $("lg-list").addEventListener("click", (e) => {
+  if (e.target.closest(".lg-toggle")) { lgOpen = !lgOpen; renderLayerGcodes(); return; }
   const chip = e.target.closest(".lg-chip");
   const bp = plates[cur];
   if (!chip || !bp) return;

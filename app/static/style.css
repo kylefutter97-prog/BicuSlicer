@@ -352,7 +352,12 @@ dialog.sheet[open] { display: flex; flex-direction: column; }
 .lg input { position: absolute; opacity: 0; width: 0; height: 0; }
 .lg .sw { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .lg.off { opacity: .45; text-decoration: line-through; }
-@media (min-width: 1280px) { .area-plate .preview-controls { flex: none; } }
+/* wide layout: the 3D view keeps a usable height; if the layer controls, legends and stats don't fit under it,
+   they scroll instead of squashing the view */
+@media (min-width: 1280px) {
+  .area-plate .viewer-wrap { min-height: min(360px, 50vh); }
+  .area-plate .preview-controls { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+}
 
 /* ================================================================ printers */
 dialog.sheet.printers { width: min(720px, 96vw); height: auto; max-height: 92vh; }
@@ -552,6 +557,12 @@ dialog.cut-dlg { position: fixed; inset: auto 16px 16px auto; margin: 0; width: 
 .lg-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; background: var(--field); font-size: 12.5px; overflow: hidden; }
 .lg-chip button { border: 0; background: none; color: var(--text); font: inherit; padding: 4px 8px; cursor: pointer; }
 .lg-chip .lg-del { color: var(--muted); padding-left: 2px; }
+/* a long list (calibration tests): a summary line, and "Show all" opens a box that scrolls on its own */
+.lg-list.long { display: grid; gap: 6px; }
+.lg-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lg-now { color: var(--muted); overflow-wrap: anywhere; }
+.lg-now .fil-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; }
+.lg-scroll { display: flex; flex-wrap: wrap; gap: 6px; max-height: 128px; overflow: auto; overscroll-behavior: contain; padding: 2px 4px 2px 0; }
 .empty #empty-calib { pointer-events: auto; }
 
 /* icons (Lucide, app/static/icons.svg) */
