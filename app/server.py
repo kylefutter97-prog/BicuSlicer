@@ -7,6 +7,7 @@ It has no login of its own: run it behind an authenticating reverse proxy or on 
 
 import asyncio
 import base64
+import hashlib
 import json
 import math
 import os
@@ -980,6 +981,53 @@ async def api_font_delete(request):
     if f.is_file() and f.parent == FONTS_DIR:
         f.unlink()
     return web.json_response({"ok": True})
+
+
+BEDS_DIR = DATA_DIR / "beds"
+BED_TYPES = {".stl": "model/stl", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml"}
+
+
+@routes.post("/api/beds")
+async def api_bed_add(request):
+    """Upload a printer's bed model (STL) or bed texture (PNG / JPG / SVG) for the 3D view. The printer preset keeps the
+    returned name in OrcaSlicer's bed_custom_model / bed_custom_texture. Named by content, so the same file is kept once."""
+    reader = await request.multipart()
+    part = await reader.next()
+    while part is not None and part.name != "file":
+        part = await reader.next()
+    if part is None or not part.filename:
+        raise web.HTTPBadRequest(text="No file was uploaded")
+    ext = Path(part.filename).suffix.lower()
+    if ext not in BED_TYPES:
+        raise web.HTTPBadRequest(text="Use an STL model, or a PNG, JPG or SVG image")
+    data = bytes(await part.read(decode=False))
+    if len(data) > 60_000_000:
+        raise web.HTTPBadRequest(text="That file is too big (60 MB at most)")
+    ok = {".png": data.startswith(b"\x89PNG\r\n\x1a\n"), ".jpg": data.startswith(b"\xff\xd8\xff"), ".jpeg": data.startswith(b"\xff\xd8\xff"),
+          ".svg": b"<svg" in data[:65536].lower(), ".stl": len(data) >= 84}[ext]
+    if not ok:
+        raise web.HTTPBadRequest(text=f"That isn't a {ext[1:].upper()} file")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(part.filename).stem).strip("._")[:60] or "bed"
+    name = f"{stem}-{hashlib.sha256(data).hexdigest()[:10]}{'.jpg' if ext == '.jpeg' else ext}"
+    BEDS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = BEDS_DIR / name
+    if not dest.exists():
+        tmp = dest.with_name(dest.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    return web.json_response({"name": name})
+
+
+@routes.get("/api/beds/{name}")
+async def bed_file(request):
+    f = BEDS_DIR / Path(request.match_info["name"]).name
+    ctype = BED_TYPES.get(f.suffix.lower())
+    if not ctype or not f.is_file() or f.parent != BEDS_DIR:
+        raise web.HTTPNotFound()
+    # the name holds a hash of the content, so it never changes; an SVG opened on its own can't run scripts
+    return web.FileResponse(f, headers={"Content-Type": ctype, "Cache-Control": "public, max-age=31536000, immutable",
+                                        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+                                        "X-Content-Type-Options": "nosniff"})
 
 
 @routes.get("/fonts/{name}")

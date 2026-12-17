@@ -45,6 +45,9 @@ const NOT_EDITABLE_HERE = new Set(["inherits", "host_type", "print_host", "print
   "printhost_port", "printhost_authorization_type", "printhost_user", "printhost_password", "printhost_ssl_ignore_revoke",
   "flashforge_serial_number", "bbl_use_printhost"]);
 
+// Printer settings that are files uploaded to the server (the 3D view's bed look), with the files they accept.
+const BED_FILES = { bed_custom_model: ".stl", bed_custom_texture: ".png,.jpg,.jpeg,.svg" };
+
 class Editor {
   // A settings form for one preset type. get() returns {detail, edits}; set(key, value|undefined) records a change.
   constructor(root, type, get, set, opts = {}) {
@@ -70,7 +73,14 @@ class Editor {
       const pageName = unlisted ? "Not in OrcaSlicer's tabs" : p.page;
       const groups = [];
       for (const g of p.groups) {
-        const opts = g.options.filter((k) => {
+        let keys = g.options;
+        if (this.type === "machine") {
+          // OrcaSlicer edits the bed's model and texture in its bed-shape dialog; here they sit with the printable area
+          keys = keys.filter((k) => !BED_FILES[k]);
+          const at = keys.indexOf("printable_area");
+          if (at >= 0) keys = [...keys.slice(0, at + 1), ...Object.keys(BED_FILES), ...keys.slice(at + 1)];
+        }
+        const opts = keys.filter((k) => {
           const o = S.catalog.options[k];
           if (!o || NOT_EDITABLE_HERE.has(k)) return false;
           if (q) return (`${o.label || ""} ${o.full_label || ""} ${standaloneLabel(k)} ${k} ${g.title} ${p.page}`).toLowerCase().includes(q);
@@ -136,7 +146,19 @@ class Editor {
     const ro = o.readonly || this.opts.readonly ? "disabled" : "";
     let ctl;
     const id = `f-${this.type}-${key}`;
-    switch (o.type) {
+    switch (BED_FILES[key] ? "bedfile" : o.type) {
+      case "bedfile": {
+        // an uploaded file, stored on the server; the preset keeps its name (a desktop OrcaSlicer path shows as such)
+        const name = String(sv ?? "").trim(), desktop = /[\\/]/.test(name);
+        const shown = !name ? `<span class="muted">None</span>`
+          : desktop ? `${esc(name.split(/[\\/]/).pop())} <span class="muted">(a file on the OrcaSlicer computer: upload it here to see it)</span>`
+          : esc(name.replace(/-[0-9a-f]{10}(\.[a-z]+)$/i, "$1"));
+        ctl = `<span class="bed-file" id="${id}">${shown}</span>
+          <button type="button" class="btn small-btn" data-bed-upload="${key}" ${ro}>Upload…</button>
+          ${name ? `<button type="button" class="btn small-btn" data-bed-clear="${key}" ${ro}>Remove</button>` : ""}
+          <input type="file" hidden accept="${BED_FILES[key]}" data-bed-file="${key}">`;
+        break;
+      }
       case "bool":
         ctl = `<label class="switch"><input id="${id}" type="checkbox" data-key="${key}" ${sv === "1" || sv === "true" || sv === true ? "checked" : ""} ${ro}><span></span></label>`;
         break;
@@ -217,6 +239,7 @@ class Editor {
   }
 
   onInput(e, commit) {
+    if (e.target.matches("[data-bed-file]")) { if (commit) this.uploadBedFile(e.target); return; }
     if (e.target.matches("[data-search]")) {
       if (this.query !== e.target.value) { this.query = e.target.value; this.render(); }
       return;
@@ -256,6 +279,10 @@ class Editor {
       if (t) t.hidden = !t.hidden;
       return;
     }
+    const up = e.target.closest("[data-bed-upload]");
+    if (up) { this.root.querySelector(`[data-bed-file="${up.dataset.bedUpload}"]`)?.click(); return; }
+    const clr = e.target.closest("[data-bed-clear]");
+    if (clr) { this.setBedFile(clr.dataset.bedClear, ""); return; }
     const r = e.target.closest("[data-reset]");
     if (r) { this.set(r.dataset.reset, undefined); this.refreshField(r.dataset.reset); return; }
     const p = e.target.closest("[data-parent]");
@@ -271,6 +298,27 @@ class Editor {
       const id = "closed:" + d.dataset.group;
       setTimeout(() => { if (d.open) this.openGroups.delete(id); else this.openGroups.add(id); }, 0);
     }
+  }
+
+  /** Upload a bed model / texture; the server keeps it and the preset gets its name, as an unsaved change. */
+  async uploadBedFile(input) {
+    const k = input.dataset.bedFile, f = input.files?.[0];
+    input.value = "";
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f, f.name);
+    try {
+      const r = await apiJson("/api/beds", { method: "POST", body: fd });
+      this.setBedFile(k, r.name);
+      toast(`Uploaded ${f.name}: save the printer preset to keep it.`);
+    } catch (e) { toast(`Couldn't upload ${f.name}: ${e.message}`, "err"); }
+  }
+
+  setBedFile(k, name) {
+    const { detail } = this.get();
+    const old = String(scalar(valueOf(detail, {}, k)) ?? "");
+    this.set(k, name === old ? undefined : name);
+    this.refreshField(k);
   }
 
   refreshField(k) {
@@ -1060,6 +1108,8 @@ export function applyProcessEdits(changes) {
  * two "Layer time" settings on the Cooling page, which OrcaSlicer only tells apart by the row each sits in.
  */
 const CLEAR_LABELS = {
+  bed_custom_model: "Bed model (STL, for the 3D view)",
+  bed_custom_texture: "Bed texture (PNG, JPG or SVG, for the 3D view)",
   fan_cooling_layer_time: "Fan up below layer time",
   slow_down_layer_time: "Minimum layer time",
   fan_min_speed: "Min fan speed",

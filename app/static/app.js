@@ -53,7 +53,7 @@ const slicingPlates = new Set();      // plate ids being sliced
 
 /* ================================================================ scene */
 
-const bed = { w: 220, d: 220, h: 300 };
+const bed = { w: 220, d: 220, h: 300, ox: 0, oy: 0, model: "", texture: "" };
 const plateGap = () => Math.max(20, Math.round(bed.w * 0.15));
 const plateX = (i) => i * (bed.w + plateGap());
 const plateAt = (x) => Math.max(0, Math.min(plates.length - 1, Math.round((x - bed.w / 2) / (bed.w + plateGap()))));
@@ -129,8 +129,14 @@ function setBed() {
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     bed.w = Math.max(...xs) - Math.min(...xs);
     bed.d = Math.max(...ys) - Math.min(...ys);
-  }
+    // where the printer's X0 Y0 is on the drawn bed (front-left corner for most printers, the centre for some)
+    bed.ox = -Math.min(...xs);
+    bed.oy = -Math.min(...ys);
+  } else { bed.ox = 0; bed.oy = 0; }
   bed.h = parseFloat(v.printable_height) || 300;
+  // the printer's own bed look (OrcaSlicer's bed_custom_model / bed_custom_texture), only for the 3D view
+  bed.model = String([v.bed_custom_model].flat()[0] || "").trim();
+  bed.texture = String([v.bed_custom_texture].flat()[0] || "").trim();
   for (const [x, i, lx] of keep) x.position.x = plateX(i) + lx;
   placePreview();
   drawBed();
@@ -139,9 +145,13 @@ function setBed() {
 
 function drawBed() {
   if (!view.scene) return;
-  if (view.bedGroup) { view.scene.remove(view.bedGroup); view.bedGroup.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); }
+  if (view.bedGroup) {
+    view.scene.remove(view.bedGroup);
+    view.bedGroup.traverse((o) => { if (!o.userData.sharedGeo) o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+  }
   const g = new THREE.Group();
   const size = Math.max(bed.w, bed.d);
+  const tex = bedAsset(bed.texture, "texture"), model = bedAsset(bed.model, "model");
   plates.forEach((p, i) => {
     const ox = plateX(i), on = i === cur;
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(bed.w, bed.d),
@@ -149,6 +159,25 @@ function drawBed() {
     plate.position.set(ox + bed.w / 2, bed.d / 2, -0.05);
     plate.userData.bed = i;
     g.add(plate);
+    if (tex) {
+      // stretched over the printable area, like OrcaSlicer's custom texture
+      const t = bedTexture(tex);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(bed.w, bed.d),
+        new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: on || plates.length === 1 ? 1 : 0.5, depthWrite: false }));
+      m.position.set(ox + bed.w / 2, bed.d / 2, -0.03);
+      m.userData.bed = i;
+      g.add(m);
+    }
+    if (model) {
+      // under the bed: centred on the printable area, its top flush with the bed surface
+      const bb = model.boundingBox;
+      const m = new THREE.Mesh(model, new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: 0.85, metalness: 0.1,
+        transparent: !(on || plates.length === 1), opacity: on || plates.length === 1 ? 1 : 0.45 }));
+      m.userData.sharedGeo = true;
+      m.position.set(ox + bed.w / 2 - (bb.min.x + bb.max.x) / 2, bed.d / 2 - (bb.min.y + bb.max.y) / 2, -0.1 - bb.max.z);
+      g.add(m);
+    }
+    g.add(originMarker(ox, on || plates.length === 1));
     const grid = new THREE.GridHelper(size, Math.round(size / 10), css("--muted"), css("--muted"));
     grid.rotation.x = Math.PI / 2;
     grid.position.set(ox + bed.w / 2, bed.d / 2, 0);
@@ -162,6 +191,95 @@ function drawBed() {
   });
   view.bedGroup = g;
   view.scene.add(g);
+}
+
+/** The printer's X0 Y0 on a plate: a dot with red X+ and green Y+ arrows (OrcaSlicer's colours), so the print's
+ *  orientation on the real bed can be read off. */
+function originMarker(ox, on) {
+  const g = new THREE.Group();
+  const L = Math.max(16, Math.min(45, Math.min(bed.w, bed.d) * 0.18));
+  const op = on ? 1 : 0.4;
+  const flat = (geo, color) => new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide }));
+  const axis = (rot, color, text) => {
+    const a = new THREE.Group();
+    const w = Math.max(1.2, L * 0.06), head = L * 0.28;
+    const shaft = flat(new THREE.PlaneGeometry(L - head, w), color);
+    shaft.position.x = (L - head) / 2;
+    const tri = new THREE.Shape([new THREE.Vector2(L - head, -head * 0.45), new THREE.Vector2(L, 0), new THREE.Vector2(L - head, head * 0.45)]);
+    a.add(shaft, flat(new THREE.ShapeGeometry(tri), color));
+    const lab = flatText(text, `#${color.toString(16).padStart(6, "0")}`, L * 0.32, on);
+    lab.position.x = L + L * 0.36;
+    lab.rotation.z = -rot;             // labels stay upright when seen from the front
+    a.add(lab);
+    a.rotation.z = rot;
+    g.add(a);
+  };
+  axis(0, 0xe03131, "X+");
+  axis(Math.PI / 2, 0x2f9e44, "Y+");
+  g.add(flat(new THREE.CircleGeometry(Math.max(1.5, L * 0.08), 24), new THREE.Color(css("--text")).getHex()));
+  const zero = flatText("0,0", css("--text"), L * 0.26, on);
+  zero.position.set(L * 0.42, L * 0.3, 0);   // between the arrows, so it stays on the bed for a corner origin
+  g.add(zero);
+  g.position.set(ox + (bed.ox || 0), bed.oy || 0, 0.15);
+  g.renderOrder = 2;
+  g.userData.origin = true;
+  return g;
+}
+
+/** A word lying flat on the bed, `h` mm tall, centred on its position. */
+function flatText(text, color, h, on = true) {
+  const c = document.createElement("canvas");
+  c.width = 128; c.height = 64;
+  const ctx = c.getContext("2d");
+  ctx.font = "800 50px system-ui, sans-serif";
+  ctx.fillStyle = color;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, 64, 34);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(h * 2, h), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, opacity: on ? 1 : 0.4, depthWrite: false }));
+  return m;
+}
+
+// Uploaded bed files (see the printer settings' "Bed model" / "Bed texture"), loaded once each, by file name.
+const bedAssets = new Map();
+
+/** The loaded bed model (geometry) or texture image, or null while it loads (drawBed runs again then) or if unusable. */
+function bedAsset(name, kind) {
+  if (!name || /[\\/]/.test(name)) return null;   // empty, or a path from desktop OrcaSlicer: not uploaded here
+  let a = bedAssets.get(name);
+  if (!a) {
+    a = { status: "loading" };
+    bedAssets.set(name, a);
+    const url = `/api/beds/${encodeURIComponent(name)}`;
+    const load = kind === "model"
+      ? fetch(url).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }).then((buf) => {
+        const geo = new STLLoader().parse(buf);
+        geo.computeBoundingBox();
+        if (!geo.getAttribute("position")?.count || !Number.isFinite(geo.boundingBox.max.x)) throw new Error("no mesh in it");
+        geo.computeVertexNormals();
+        return geo;
+      })
+      : new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res(img);
+        img.onerror = () => rej(new Error("not an image the browser can show"));
+        img.src = url;
+      });
+    load.then((obj) => { a.status = "ok"; a.obj = obj; drawBed(); })
+      .catch((e) => { a.status = "err"; flash(`Couldn't show the bed ${kind} ${name}: ${e.message}`, "warn"); });
+  }
+  return a.status === "ok" ? a.obj : null;
+}
+
+/** The texture image drawn to fit the bed's shape (SVGs without a size and odd aspect ratios alike). */
+function bedTexture(img) {
+  const W = 2048, H = Math.max(64, Math.min(4096, Math.round(W * bed.d / bed.w)));
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  c.getContext("2d").drawImage(img, 0, 0, W, H);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = view.renderer?.capabilities?.getMaxAnisotropy?.() || 1;
+  return t;
 }
 
 function plateLabel(text, ox, on) {
