@@ -19,6 +19,12 @@ from pathlib import Path
 
 # OrcaSlicer version -> platform -> (file, size in bytes, SHA-256), from github.com/OrcaSlicer/OrcaSlicer/releases
 PINNED = {
+    "2.5.4": {
+        "windows-x64": ("OrcaSlicer_Windows_V2.5.4_x64_portable.zip", 202134508,
+                        "8378dc73f1915dd7bb7dae8fcb6c660e6e8aa875e47cdc4ba5340d344bebcf2d"),
+        "windows-arm64": ("OrcaSlicer_Windows_V2.5.4_arm64_portable.zip", 184631159,
+                          "c13b13607daa02bdd0bfb7bd3a339eb5735e88a92214e63c4b6afa5118631fd1"),
+    },
     "2.5.2": {
         "windows-x64": ("OrcaSlicer_Windows_V2.5.2_x64_portable.zip", 201919243,
                         "730892ef174b0197e896234b8ade9df184966d2bec80cc83c8522715a25df54f"),

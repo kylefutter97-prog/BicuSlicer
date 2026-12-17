@@ -20,7 +20,7 @@ use it without Docker. It's built and tested by GitHub Actions (`.github/workflo
 |---|---|
 | The app | `%LOCALAPPDATA%\Programs\BicuSlicer` (per user, no administrator rights) |
 | Your printers, presets, projects, slices | `%LOCALAPPDATA%\BicuSlicer\data` (same layout as Docker's `/data`) |
-| OrcaSlicer | `%LOCALAPPDATA%\BicuSlicer\orca\2.5.2` |
+| OrcaSlicer | `%LOCALAPPDATA%\BicuSlicer\orca\2.5.4` |
 | Launcher settings (port, phones on/off) | `%LOCALAPPDATA%\BicuSlicer\launcher.json` |
 | Log | `%LOCALAPPDATA%\BicuSlicer\bicuslicer.log` (tray: Show log) |
 
